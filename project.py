@@ -91,7 +91,6 @@ def print_result(surface, winner):
 
 #%% Functions that you need to complete #######################################
 
-### TODO
 def best_move(state, color):
     """ Given the current state=(board, edgeH, edgeV), 
         this function uses your designed strategy,
@@ -742,7 +741,6 @@ def best_move(state, color):
     ###########################################################################
     return r, c
 
-### TODO
 def check_result(state):
     """ Given the current state=(board, edgeH, edgeV),
         this function checks if a player has already won the game.
@@ -803,9 +801,7 @@ def check_result(state):
     return bool(np.all(board != 0)), no_line
 
     ###########################################################################
-    return False, np.ones((5, 2)) * -1
 
-### TODO
 def main(human_color):
     """ This function is the cornerstone of the program.
         In short, it creates a game window, initializes the game,
@@ -825,12 +821,15 @@ def main(human_color):
         You can write between the two rows of #.
     """
     pg.init()
+    # 0 marks an empty point; Black (+1) will take the first turn.
     board = np.zeros((NUM_OF_ROWS, NUM_OF_COLS)).astype(int)
 
+    # Randomly decide which neighboring grid points are connected.
     random = np.random.random
     edgeH = random((NUM_OF_ROWS, NUM_OF_COLS-1)) < CONNECTIVITY_HORIZONTAL
     edgeV = random((NUM_OF_ROWS-1, NUM_OF_COLS)) < CONNECTIVITY_VERTICAL
 
+    # Keep the board and its fixed connections together as the game state.
     state = (board, edgeH, edgeV)
     surface = draw_board(state)
     
@@ -843,29 +842,35 @@ def main(human_color):
     
     ###########################################################################   
 
+    # Black starts; the clock limits how often the main loop runs.
     turn = +1
     clock = pg.time.Clock()
+    # Only +1 (Black) or -1 (White) identifies a valid human player.
     if human_color not in (+1, -1):
         running = False
 
     def place_stone(r, c):
         nonlocal previous_move, gameover, congratulated, turn
+        # Record the move, unhighlight the old move, and highlight this one.
         board[r, c] = turn
         if previous_move is not None:
             pr, pc = previous_move
             draw_stone(surface, pr, pc, int(board[pr, pc]), highlight=False)
         draw_stone(surface, r, c, turn, highlight=True)
         previous_move = (r, c)
+        # Check for an exact-five win or a full-board end after every move.
         gameover, winning_line = check_result(state)
         if gameover and not congratulated:
             winner = 0
             if winning_line[0, 0] >= 0:
+                # A nonnegative first coordinate means a winning line exists.
                 wr, wc = winning_line[0]
                 winner = int(board[wr, wc])
                 for wr, wc in winning_line:
                     draw_stone(surface, int(wr), int(wc), winner, highlight=True)
             print_result(surface, winner)
             congratulated = True
+        # Alternate to the other player, including after the final move.
         turn = -turn
 
     while running:
@@ -882,9 +887,11 @@ def main(human_color):
             for event in events:
                 if event.type != pg.MOUSEBUTTONDOWN or event.button != 1:
                     continue
+                # Convert the clicked pixel location to the nearest grid point.
                 x, y = event.pos
                 r = int(round((y - PAD_y) / SEP_y))
                 c = int(round((x - PAD_x) / SEP_x))
+                # Ignore clicks outside the board or on an occupied point.
                 if (0 <= r < board.shape[0] and 0 <= c < board.shape[1]
                         and board[r, c] == 0):
                     place_stone(r, c)
@@ -892,6 +899,7 @@ def main(human_color):
                     # human move is accepted before the computer's reply.
                     break
         else:
+            # Ask the strategy to choose a move for the current player.
             r, c = best_move(state, turn)
             events = pg.event.get()
             if any(event.type == pg.QUIT for event in events):
@@ -899,15 +907,18 @@ def main(human_color):
                 break
             # Discard clicks made while the computer was thinking.
             r, c = int(r), int(c)
+            # Guard against an invalid or occupied move from the strategy.
             if not (0 <= r < board.shape[0] and 0 <= c < board.shape[1]
                     and board[r, c] == 0):
                 empty = np.argwhere(board == 0)
                 if len(empty) == 0:
+                    # No legal move remains; finish the game as a draw.
                     gameover = True
                     if not congratulated:
                         print_result(surface, 0)
                         congratulated = True
                     continue
+                # Keep the game moving by using the first available point.
                 r, c = map(int, empty[0])
             place_stone(r, c)
         clock.tick(60)
