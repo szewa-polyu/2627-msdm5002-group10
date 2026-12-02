@@ -268,8 +268,6 @@ def main():
     for index, (seed, ply, color, state) in enumerate(snapshots):
         ordered = (BASELINE, REDUCED) if index % 2 == 0 else (REDUCED, BASELINE)
         probes.append({'seed': seed, 'stones': ply, 'color': color,
-                       'position': np.argwhere(state[0] != 0).tolist(),
-                       'colors': state[0][state[0] != 0].tolist(),
                        **{name: probe_agents[name](state, color) for name in ordered}})
     summary = summarize(cases, probes, games)
     data = {'source_sha256': hashlib.sha256(source).hexdigest(),

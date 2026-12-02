@@ -24,6 +24,8 @@ On 30 shared snapshots that reached the same high-pressure tier, the shorter bud
 
 ## Reproduce and review
 
+Each timing snapshot can be reconstructed by applying its `stones` moves from the first replay with the same `seed`. The result file stores its color to move and both agent decisions.
+
 Run from the repository root with Python 3.10+ and NumPy. The checked-in run used Python 3.14.6 and NumPy 2.5.4 on Windows 11.
 
 ```bash
@@ -32,5 +34,5 @@ python experiments/zhou_jiawei/v11_search_budget/benchmark_v11.py --cohort follo
 ```
 
 - [Benchmark and tactical fixtures](benchmark_v11.py)
-- [Initial summary and saved positions](initial_results.json) and [full game replays](initial_replays.jsonl)
-- [Follow-up summary and saved positions](follow_up_results.json) and [full game replays](follow_up_replays.jsonl)
+- [Initial summary and position-level metrics](initial_results.json) and [full game replays](initial_replays.jsonl)
+- [Follow-up summary and position-level metrics](follow_up_results.json) and [full game replays](follow_up_replays.jsonl)
