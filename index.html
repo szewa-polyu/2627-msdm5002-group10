@@ -17,6 +17,7 @@
         <div class="turn-indicator" id="turn-indicator" aria-live="polite">
           <span class="stone-icon black"></span>
           <span id="status">Starting a new game…</span>
+          <span id="spinner" class="spinner" role="status" aria-label="AI is thinking" hidden></span>
         </div>
       </header>
 
@@ -32,6 +33,14 @@
             <option value="1">Black (moves first)</option>
             <option value="-1">White</option>
           </select>
+
+          <label for="difficulty">AI difficulty</label>
+          <select id="difficulty">
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+          <div id="difficulty-details" class="difficulty-details" aria-live="polite"></div>
 
           <label for="seed">Board seed</label>
           <input id="seed" type="number" value="5002" step="1">
@@ -51,6 +60,7 @@
       </section>
       <footer>
         <span>Browser port based on <code>project_V13.py</code></span>
+        <span id="worker-note" aria-live="polite"></span>
         <span id="thinking" aria-live="polite"></span>
       </footer>
     </main>

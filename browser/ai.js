@@ -27,6 +27,99 @@
     },
   };
 
+  const SEARCH_PRESETS = {
+    easy: {
+      label: "Easy",
+      hardLimitMs: 1000,
+      vcfBudgetMs: 40,
+      vctBudgetMs: 25,
+      defenceBudgetMs: 75,
+      defenceCheckMs: 8,
+      tiers: {
+        crisis: {
+          rootWidth: 8, treeWidth: 4, rolloutDepth: 10,
+          black: { budgetMs: 180, maxIters: 200 },
+          white: { budgetMs: 220, maxIters: 220 },
+        },
+        tactical: {
+          rootWidth: 7, treeWidth: 4, rolloutDepth: 12,
+          black: { budgetMs: 90, maxIters: 120 },
+          white: { budgetMs: 80, maxIters: 110 },
+        },
+        clear: {
+          rootWidth: 4, treeWidth: 3, rolloutDepth: 8,
+          black: { budgetMs: 25, maxIters: 24 },
+          white: { budgetMs: 25, maxIters: 24 },
+        },
+        other: {
+          rootWidth: 5, treeWidth: 3, rolloutDepth: 10,
+          black: { budgetMs: 30, maxIters: 35 },
+          white: { budgetMs: 30, maxIters: 35 },
+        },
+      },
+    },
+    medium: {
+      label: "Medium",
+      hardLimitMs: 3000,
+      vcfBudgetMs: 65,
+      vctBudgetMs: 40,
+      defenceBudgetMs: 150,
+      defenceCheckMs: 12,
+      tiers: {
+        crisis: {
+          rootWidth: 12, treeWidth: 6, rolloutDepth: 16,
+          black: { budgetMs: 380, maxIters: 360 },
+          white: { budgetMs: 450, maxIters: 400 },
+        },
+        tactical: {
+          rootWidth: 10, treeWidth: 5, rolloutDepth: 14,
+          black: { budgetMs: 160, maxIters: 180 },
+          white: { budgetMs: 130, maxIters: 150 },
+        },
+        clear: {
+          rootWidth: 3, treeWidth: 3, rolloutDepth: 10,
+          black: { budgetMs: 25, maxIters: 24 },
+          white: { budgetMs: 25, maxIters: 24 },
+        },
+        other: {
+          rootWidth: 6, treeWidth: 4, rolloutDepth: 12,
+          black: { budgetMs: 35, maxIters: 40 },
+          white: { budgetMs: 35, maxIters: 40 },
+        },
+      },
+    },
+    hard: {
+      label: "Hard",
+      hardLimitMs: 4000,
+      vcfBudgetMs: 100,
+      vctBudgetMs: 60,
+      defenceBudgetMs: 200,
+      defenceCheckMs: 16,
+      tiers: {
+        crisis: {
+          rootWidth: 12, treeWidth: 6, rolloutDepth: 16,
+          black: { budgetMs: 700, maxIters: 600 },
+          white: { budgetMs: 800, maxIters: 650 },
+        },
+        tactical: {
+          rootWidth: 10, treeWidth: 5, rolloutDepth: 14,
+          black: { budgetMs: 300, maxIters: 320 },
+          white: { budgetMs: 260, maxIters: 300 },
+        },
+        clear: {
+          rootWidth: 3, treeWidth: 3, rolloutDepth: 10,
+          black: { budgetMs: 50, maxIters: 50 },
+          white: { budgetMs: 50, maxIters: 50 },
+        },
+        other: {
+          rootWidth: 6, treeWidth: 4, rolloutDepth: 12,
+          black: { budgetMs: 100, maxIters: 120 },
+          white: { budgetMs: 100, maxIters: 120 },
+        },
+      },
+    },
+  };
+
   function makeBoard(rows = DEFAULTS.rows, cols = DEFAULTS.cols) {
     return Array(rows * cols).fill(0);
   }
@@ -448,7 +541,9 @@
 
   function bestMove(state, color, options = {}) {
     const start = performance.now();
-    const hardEnd = start + (options.hardLimitMs || 3500);
+    const preset = SEARCH_PRESETS[options.difficulty] || SEARCH_PRESETS.medium;
+    const hardLimitMs = options.hardLimitMs ?? preset.hardLimitMs;
+    const hardEnd = start + hardLimitMs;
     const { board, rows, cols, edges } = state;
     const geometry = state.geometry || buildGeometry(rows, cols, edges);
     const empties = board.flatMap((value, e) => value === 0 ? [e] : []);
@@ -528,7 +623,7 @@
       return [Math.floor(pick / cols), pick % cols];
     }
 
-    const vcfBudget = Math.min(115, options.vcfBudgetMs || 65);
+    const vcfBudget = Math.min(115, options.vcfBudgetMs ?? preset.vcfBudgetMs);
     const ownVcf = findVcf(board, geometry, me, ownFours,
       Math.min(hardEnd, start + vcfBudget * PROFILE[me].ownVcfShare));
     if (ownVcf) {
@@ -571,7 +666,7 @@
       const verified = [];
       const unchecked = [];
       const rejected = [];
-      const defenceEnd = Math.min(hardEnd, performance.now() + 150);
+      const defenceEnd = Math.min(hardEnd, performance.now() + preset.defenceBudgetMs);
       for (const candidate of evaluated.sort((a, b) => b.score - a.score)) {
         if (performance.now() >= defenceEnd) {
           unchecked.push(candidate);
@@ -587,7 +682,8 @@
             const afterFours = findThreatMoves(board, geometry, -me, emptyAfter);
             if (afterFours.some((f) => f.points.size >= 2)) safe = false;
             else {
-              const checkEnd = Math.min(defenceEnd, performance.now() + 12);
+              const checkEnd = Math.min(defenceEnd,
+                performance.now() + preset.defenceCheckMs);
               const counterVcf = findVcf(board, geometry, -me, afterFours, checkEnd);
               if (counterVcf) safe = false;
               else if (performance.now() >= checkEnd) unchecked.push(candidate);
@@ -649,7 +745,8 @@
     // Narrow VCT checks are most useful for Black, which must force a win.
     if (me === 1 && !oppForks.length && !oppVcf &&
         stones >= 6 && (maxMyLive3 >= 1 || maxMyLive2 >= 2)) {
-      const vctMove = findVct(board, geometry, me, Math.min(hardEnd, start + 40));
+      const vctMove = findVct(board, geometry, me,
+        Math.min(hardEnd, start + preset.vctBudgetMs));
       if (vctMove !== null) {
         return [Math.floor(vctMove / cols), vctMove % cols];
       }
@@ -662,23 +759,21 @@
     }
     const crisis = oppForks.length || oppVcf || maxOppLive3 >= 2 || opp43 ||
       maxMyLive3 >= 2 || own43;
-    let rootWidth, treeWidth, rolloutDepth, maxIters, budget;
+    let tierName;
     if (crisis) {
-      rootWidth = 12; treeWidth = 6; rolloutDepth = 16;
-      maxIters = me === -1 ? 400 : 360;
-      budget = me === -1 ? 450 : 380;
+      tierName = "crisis";
     } else if (maxMyLive3 || maxMyLive2 >= 2 || opp32 || maxOppLive2 >= 2 ||
         (me === -1 && opponentLive3Cells >= 4)) {
-      rootWidth = 10; treeWidth = 5; rolloutDepth = 14;
-      maxIters = me === 1 ? 180 : 150;
-      budget = me === 1 ? 160 : 130;
+      tierName = "tactical";
     } else if (bestRootScore >= 1.8 * Math.max(secondRootScore, 1)) {
-      rootWidth = 3; treeWidth = 3; rolloutDepth = 10;
-      maxIters = 24; budget = 25;
+      tierName = "clear";
     } else {
-      rootWidth = 6; treeWidth = 4; rolloutDepth = 12;
-      maxIters = 40; budget = 35;
+      tierName = "other";
     }
+    const tier = preset.tiers[tierName];
+    const sideBudget = tier[me === 1 ? "black" : "white"];
+    const { rootWidth, treeWidth, rolloutDepth } = tier;
+    const { budgetMs: budget, maxIters } = sideBudget;
     const moveEnd = Math.min(hardEnd, performance.now() + budget);
     const rootMoves = rootCandidates
       .sort((a, b) => bundleAt(a)[meSlot][0] - bundleAt(b)[meSlot][0])
@@ -935,6 +1030,7 @@
 
   root.GomokuAI = {
     DEFAULTS,
+    SEARCH_PRESETS,
     makeBoard,
     makeEdges,
     buildGeometry,

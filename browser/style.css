@@ -74,6 +74,23 @@ h1 {
   border-radius: 50%;
 }
 
+.spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  border: 2px solid #d8cbbd;
+  border-top-color: #8c4d22;
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+.spinner[hidden] { display: none; }
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 .stone-icon.black, .last-move-dot.black { background: #222; }
 .stone-icon.white, .last-move-dot.white { background: #fff; }
 .last-move-dot.empty { background: transparent; border-color: transparent; }
@@ -135,6 +152,18 @@ canvas {
   font: inherit;
 }
 
+.difficulty-details {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f7f1e8;
+  color: #655b50;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
 .panel button {
   width: 100%;
   min-height: 43px;
@@ -184,6 +213,8 @@ footer {
   color: #82786e;
   font-size: 0.78rem;
 }
+
+#worker-note { color: #8c4d22; }
 
 @media (max-width: 760px) {
   .page-header { align-items: flex-start; flex-direction: column; }

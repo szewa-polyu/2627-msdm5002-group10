@@ -7,18 +7,97 @@
   const context = canvas.getContext("2d");
   const status = document.querySelector("#status");
   const colorSelect = document.querySelector("#human-color");
+  const difficultySelect = document.querySelector("#difficulty");
+  const difficultyDetails = document.querySelector("#difficulty-details");
   const seedInput = document.querySelector("#seed");
   const lastMoveLabel = document.querySelector("#last-move");
   const lastMoveDot = document.querySelector("#last-move-dot");
   const thinkingLabel = document.querySelector("#thinking");
+  const spinner = document.querySelector("#spinner");
+  const workerNote = document.querySelector("#worker-note");
 
   let game;
   let humanColor = 1;
   let lastMove = null;
   let busy = false;
+  let aiWorker = null;
+  let requestSequence = 0;
+  let activeRequestId = 0;
   let resizeObserver;
 
+  function updateDifficultyDetails() {
+    const preset = GomokuAI.SEARCH_PRESETS[difficultySelect.value];
+    const format = (side) => `${side.budgetMs} ms / ${side.maxIters} iterations`;
+    const tiers = preset.tiers;
+    difficultyDetails.textContent = [
+      `Overall cap: ${(preset.hardLimitMs / 1000).toFixed(1)} s`,
+      `VCF: ${preset.vcfBudgetMs} ms · VCT: ${preset.vctBudgetMs} ms · Defence checks: ${preset.defenceBudgetMs} ms total / ${preset.defenceCheckMs} ms each`,
+      `MCTS crisis — Black: ${format(tiers.crisis.black)} · White: ${format(tiers.crisis.white)}`,
+      `MCTS tactical — Black: ${format(tiers.tactical.black)} · White: ${format(tiers.tactical.white)}`,
+      `MCTS clear — Black: ${format(tiers.clear.black)} · White: ${format(tiers.clear.white)}`,
+      `MCTS other — Black: ${format(tiers.other.black)} · White: ${format(tiers.other.white)}`,
+      "Per-turn budgets; overall cap applies.",
+    ].join("\n");
+  }
+
+  function finishComputerMove(result) {
+    if (result.requestId !== activeRequestId) return;
+    busy = false;
+    spinner.hidden = true;
+    thinkingLabel.textContent = "";
+    if (result.error) {
+      console.error("AI search failed:", result.error);
+      updateStatus("AI error — check the browser console", game.turn);
+      return;
+    }
+
+    const [row, col] = result.move;
+    if (row < 0 || col < 0) {
+      game.finished = true;
+      updateStatus("No legal moves", game.turn);
+    } else {
+      placeStone(row, col);
+    }
+  }
+
+  function runLocalSearch(requestId, state, color, difficulty) {
+    setTimeout(() => {
+      if (requestId !== activeRequestId) return;
+      try {
+        const move = GomokuAI.bestMove(state, color, { difficulty });
+        finishComputerMove({ requestId, move });
+      } catch (error) {
+        finishComputerMove({ requestId, error });
+      }
+    }, 20);
+  }
+
+  function initializeAIWorker() {
+    if (typeof Worker === "undefined" || window.location.protocol === "file:") {
+      workerNote.textContent = "Background search unavailable; use the local server to keep the page responsive.";
+      return;
+    }
+    try {
+      aiWorker = new Worker(new URL("browser/ai-worker.js", document.baseURI));
+      aiWorker.addEventListener("message", (event) => finishComputerMove(event.data));
+      aiWorker.addEventListener("error", (event) => {
+        console.error("AI worker failed:", event.message);
+        aiWorker.terminate();
+        aiWorker = null;
+        workerNote.textContent = "Background search stopped; later searches will use the main thread.";
+        if (busy && game && game.turn !== humanColor) {
+          runLocalSearch(activeRequestId, game, game.turn, difficultySelect.value);
+        }
+      });
+    } catch (error) {
+      console.error("Could not start AI worker; using main-thread search:", error);
+      aiWorker = null;
+      workerNote.textContent = "Background search unavailable; use the local server to keep the page responsive.";
+    }
+  }
+
   function newGame() {
+    activeRequestId = ++requestSequence;
     humanColor = Number(colorSelect.value);
     const seed = Number(seedInput.value) || 5002;
     const edges = GomokuAI.makeEdges(ROWS, COLS, seed);
@@ -34,6 +113,7 @@
     };
     lastMove = null;
     busy = false;
+    spinner.hidden = true;
     thinkingLabel.textContent = "";
     updateStatus("Black to move");
     updateLastMove();
@@ -185,37 +265,48 @@
   function requestComputerMove() {
     if (!game || game.finished || busy || game.turn === humanColor) return;
     busy = true;
+    const requestId = ++requestSequence;
+    activeRequestId = requestId;
+    const color = game.turn;
+    const difficulty = difficultySelect.value;
     thinkingLabel.textContent = "Computer is thinking…";
     updateStatus("Computer is thinking", game.turn);
-    // Let the browser paint the status before running the bounded search.
-    setTimeout(() => {
-      let failed = false;
+    spinner.hidden = false;
+
+    if (aiWorker) {
       try {
-        const [row, col] = GomokuAI.bestMove(game, game.turn, { hardLimitMs: 3000 });
-        if (row < 0 || col < 0) {
-          game.finished = true;
-          updateStatus("No legal moves", game.turn);
-        } else {
-          placeStone(row, col);
-        }
+        aiWorker.postMessage({
+          requestId,
+          state: {
+            rows: game.rows,
+            cols: game.cols,
+            board: game.board.slice(),
+            edges: game.edges,
+          },
+          color,
+          difficulty,
+        });
       } catch (error) {
-        failed = true;
-        console.error(error);
-        updateStatus("AI error — check the browser console", game.turn);
-      } finally {
-        busy = false;
-        thinkingLabel.textContent = "";
-        if (!failed && game && !game.finished && game.turn !== humanColor) requestComputerMove();
+        console.error("Could not send position to AI worker; using main-thread search:", error);
+        aiWorker.terminate();
+        aiWorker = null;
+        runLocalSearch(requestId, game, color, difficulty);
       }
-    }, 20);
+    } else {
+      // file:// pages cannot start workers in some browsers; use a local server for a responsive UI.
+      runLocalSearch(requestId, game, color, difficulty);
+    }
   }
 
   canvas.addEventListener("click", handleBoardClick);
   document.querySelector("#new-game").addEventListener("click", newGame);
+  difficultySelect.addEventListener("change", updateDifficultyDetails);
   window.addEventListener("resize", drawBoard);
   if ("ResizeObserver" in window) {
     resizeObserver = new ResizeObserver(drawBoard);
     resizeObserver.observe(canvas);
   }
+  initializeAIWorker();
+  updateDifficultyDetails();
   newGame();
 })();
