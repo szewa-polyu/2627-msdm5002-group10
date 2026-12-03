@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Five-in-a-Row — Browser Test</title>
+    <link rel="stylesheet" href="browser/style.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">Group 10 · Strategy playground</p>
+          <h1>Five-in-a-Row</h1>
+          <p class="subtitle">Play against a browser port of the V13 tactical-search and MCTS strategy.</p>
+        </div>
+        <div class="turn-indicator" id="turn-indicator" aria-live="polite">
+          <span class="stone-icon black"></span>
+          <span id="status">Starting a new game…</span>
+        </div>
+      </header>
+
+      <section class="layout">
+        <div class="board-wrap">
+          <canvas id="board" aria-label="Five-in-a-row game board"></canvas>
+        </div>
+
+        <aside class="panel">
+          <h2>Game settings</h2>
+          <label for="human-color">Play as</label>
+          <select id="human-color">
+            <option value="1">Black (moves first)</option>
+            <option value="-1">White</option>
+          </select>
+
+          <label for="seed">Board seed</label>
+          <input id="seed" type="number" value="5002" step="1">
+
+          <button id="new-game" type="button">Start / reset game</button>
+          <div class="rule-note">
+            <strong>Rules</strong>
+            <p>Make an unbroken line of exactly five. Horizontal and vertical links are randomized; diagonals are always connected. If the board fills, White wins.</p>
+          </div>
+
+          <div class="last-move">
+            <span class="last-move-dot" id="last-move-dot"></span>
+            <span id="last-move">No moves yet</span>
+          </div>
+          <p class="hint">Click an empty point to place a stone. Use the same seed to replay a board.</p>
+        </aside>
+      </section>
+      <footer>
+        <span>Browser port based on <code>project_V13.py</code></span>
+        <span id="thinking" aria-live="polite"></span>
+      </footer>
+    </main>
+    <script src="browser/ai.js"></script>
+    <script src="browser/app.js"></script>
+  </body>
+</html>
