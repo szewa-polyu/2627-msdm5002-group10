@@ -15,6 +15,7 @@
   const thinkingLabel = document.querySelector("#thinking");
   const spinner = document.querySelector("#spinner");
   const workerNote = document.querySelector("#worker-note");
+  const turnTimer = document.querySelector("#turn-timer");
 
   let game;
   let humanColor = 1;
@@ -23,7 +24,33 @@
   let aiWorker = null;
   let requestSequence = 0;
   let activeRequestId = 0;
+  let turnStartedAt = null;
+  let turnTimerInterval = null;
   let resizeObserver;
+
+  function updateTurnTimer() {
+    if (turnStartedAt === null) return;
+    const totalSeconds = Math.floor((performance.now() - turnStartedAt) / 1000);
+    const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+    const seconds = String(totalSeconds % 60).padStart(2, "0");
+    const formattedTime = `${minutes}:${seconds}`;
+    if (turnTimer.textContent !== formattedTime) turnTimer.textContent = formattedTime;
+  }
+
+  function startTurnTimer() {
+    if (turnTimerInterval !== null) window.clearInterval(turnTimerInterval);
+    turnStartedAt = performance.now();
+    turnTimer.textContent = "00:00";
+    turnTimerInterval = window.setInterval(updateTurnTimer, 100);
+  }
+
+  function stopTurnTimer() {
+    updateTurnTimer();
+    if (turnTimerInterval !== null) {
+      window.clearInterval(turnTimerInterval);
+      turnTimerInterval = null;
+    }
+  }
 
   function updateDifficultyDetails() {
     const preset = GomokuAI.SEARCH_PRESETS[difficultySelect.value];
@@ -54,6 +81,7 @@
     const [row, col] = result.move;
     if (row < 0 || col < 0) {
       game.finished = true;
+      stopTurnTimer();
       updateStatus("No legal moves", game.turn);
     } else {
       placeStone(row, col);
@@ -115,6 +143,7 @@
     busy = false;
     spinner.hidden = true;
     thinkingLabel.textContent = "";
+    startTurnTimer();
     updateStatus("Black to move");
     updateLastMove();
     drawBoard();
@@ -246,10 +275,12 @@
     const result = GomokuAI.checkResult(game);
     if (result.gameover) {
       game.finished = true;
+      stopTurnTimer();
       updateStatus(result.winner === 1 ? "Black wins" : "White wins", result.winner);
       return true;
     }
     game.turn = -color;
+    startTurnTimer();
     updateStatus(`${game.turn === 1 ? "Black" : "White"} to move`);
     return true;
   }

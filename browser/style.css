@@ -65,6 +65,35 @@ h1 {
   box-shadow: 0 5px 16px #39230c0d;
 }
 
+.turn-timer {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: 0;
+  padding: 8px 12px;
+  border: 1px solid #e1d8cc;
+  border-radius: 12px;
+  background: #fffdf9;
+  box-shadow: 0 5px 16px #39230c0d;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-timer-label {
+  color: #82786e;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#turn-timer { font-size: 0.9rem; }
+
 .stone-icon, .last-move-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -217,6 +246,7 @@ footer {
 #worker-note { color: #8c4d22; }
 
 @media (max-width: 760px) {
+  .app { padding-top: 82px; }
   .page-header { align-items: flex-start; flex-direction: column; }
   .turn-indicator { min-width: 0; }
   .layout { grid-template-columns: 1fr; }

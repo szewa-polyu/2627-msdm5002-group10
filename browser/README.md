@@ -16,7 +16,9 @@ the page during a search.
 
 Choose a side, difficulty, and seed, then select **Start / reset game**. The
 selected difficulty's search limits are shown below the selector and apply to
-the next AI move. The same seed recreates the same randomized horizontal and
+the next AI move. The turn clock stays pinned to the top-right while scrolling,
+shows elapsed time as `mm:ss` for either player, and resets when the turn changes
+or a game restarts. The same seed recreates the same randomized horizontal and
 vertical connections.
 
 ## Strategy-port notes

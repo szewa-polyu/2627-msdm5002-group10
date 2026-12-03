@@ -14,9 +14,13 @@
           <h1>Five-in-a-Row</h1>
           <p class="subtitle">Play against a browser port of the V13 tactical-search and MCTS strategy.</p>
         </div>
-        <div class="turn-indicator" id="turn-indicator" aria-live="polite">
+        <div class="turn-indicator" id="turn-indicator">
           <span class="stone-icon black"></span>
-          <span id="status">Starting a new game…</span>
+          <span id="status" aria-live="polite">Starting a new game…</span>
+          <span class="turn-timer" aria-label="Elapsed time for the current turn">
+            <span class="turn-timer-label">Turn elapsed</span>
+            <span id="turn-timer">00:00</span>
+          </span>
           <span id="spinner" class="spinner" role="status" aria-label="AI is thinking" hidden></span>
         </div>
       </header>
