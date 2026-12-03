@@ -18,8 +18,10 @@ Choose a side, difficulty, and seed, then select **Start / reset game**. The
 selected difficulty's search limits are shown below the selector and apply to
 the next AI move. The turn clock stays pinned to the top-right while scrolling,
 shows elapsed time as `mm:ss` for either player, and resets when the turn changes
-or a game restarts. The same seed recreates the same randomized horizontal and
-vertical connections.
+or a game restarts. Choose **AI vs AI (self-play)** to have both colors play
+autonomously; the same selected difficulty is used for both, with at least two
+seconds between stone placements. The same seed recreates the same randomized
+horizontal and vertical connections.
 
 ## Strategy-port notes
 

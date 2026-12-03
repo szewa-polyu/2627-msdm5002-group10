@@ -19,11 +19,14 @@
 
   let game;
   let humanColor = 1;
+  let selfPlay = false;
   let lastMove = null;
+  let lastAutonomousMoveAt = null;
   let busy = false;
   let aiWorker = null;
   let requestSequence = 0;
   let activeRequestId = 0;
+  let pendingComputerMoveTimeout = null;
   let turnStartedAt = null;
   let turnTimerInterval = null;
   let resizeObserver;
@@ -84,7 +87,9 @@
       stopTurnTimer();
       updateStatus("No legal moves", game.turn);
     } else {
-      placeStone(row, col);
+      if (placeStone(row, col) && selfPlay && !game.finished) {
+        requestComputerMove();
+      }
     }
   }
 
@@ -113,7 +118,7 @@
         aiWorker.terminate();
         aiWorker = null;
         workerNote.textContent = "Background search stopped; later searches will use the main thread.";
-        if (busy && game && game.turn !== humanColor) {
+        if (busy && game && (selfPlay || game.turn !== humanColor)) {
           runLocalSearch(activeRequestId, game, game.turn, difficultySelect.value);
         }
       });
@@ -125,8 +130,14 @@
   }
 
   function newGame() {
+    if (pendingComputerMoveTimeout !== null) {
+      window.clearTimeout(pendingComputerMoveTimeout);
+      pendingComputerMoveTimeout = null;
+    }
     activeRequestId = ++requestSequence;
-    humanColor = Number(colorSelect.value);
+    selfPlay = colorSelect.value === "both";
+    humanColor = selfPlay ? 0 : Number(colorSelect.value);
+    lastAutonomousMoveAt = null;
     const seed = Number(seedInput.value) || 5002;
     const edges = GomokuAI.makeEdges(ROWS, COLS, seed);
     const board = GomokuAI.makeBoard(ROWS, COLS);
@@ -147,7 +158,7 @@
     updateStatus("Black to move");
     updateLastMove();
     drawBoard();
-    if (humanColor !== 1) requestComputerMove();
+    if (selfPlay || humanColor !== 1) requestComputerMove();
   }
 
   function updateStatus(message, color = game ? game.turn : 1) {
@@ -268,6 +279,7 @@
     const index = row * COLS + col;
     if (game.board[index] !== 0 || game.finished) return false;
     game.board[index] = color;
+    if (selfPlay) lastAutonomousMoveAt = performance.now();
     lastMove = { row, col, color };
     updateLastMove();
     drawBoard();
@@ -286,7 +298,7 @@
   }
 
   function handleBoardClick(event) {
-    if (!game || game.finished || busy || game.turn !== humanColor) return;
+    if (!game || game.finished || busy || selfPlay || game.turn !== humanColor) return;
     const cell = pixelToCell(event);
     if (!cell || game.board[cell.index] !== 0) return;
     placeStone(cell.row, cell.col);
@@ -294,38 +306,56 @@
   }
 
   function requestComputerMove() {
-    if (!game || game.finished || busy || game.turn === humanColor) return;
+    if (!game || game.finished || busy || (!selfPlay && game.turn === humanColor)) return;
     busy = true;
     const requestId = ++requestSequence;
     activeRequestId = requestId;
     const color = game.turn;
-    const difficulty = difficultySelect.value;
-    thinkingLabel.textContent = "Computer is thinking…";
-    updateStatus("Computer is thinking", game.turn);
+    const colorName = color === 1 ? "Black" : "White";
+    const computerName = selfPlay ? `${colorName} AI` : "Computer";
     spinner.hidden = false;
 
-    if (aiWorker) {
-      try {
-        aiWorker.postMessage({
-          requestId,
-          state: {
-            rows: game.rows,
-            cols: game.cols,
-            board: game.board.slice(),
-            edges: game.edges,
-          },
-          color,
-          difficulty,
-        });
-      } catch (error) {
-        console.error("Could not send position to AI worker; using main-thread search:", error);
-        aiWorker.terminate();
-        aiWorker = null;
+    const startSearch = () => {
+      pendingComputerMoveTimeout = null;
+      if (requestId !== activeRequestId || game.finished) return;
+      const difficulty = difficultySelect.value;
+      thinkingLabel.textContent = `${computerName} is thinking…`;
+      updateStatus(`${computerName} is thinking`, color);
+
+      if (aiWorker) {
+        try {
+          aiWorker.postMessage({
+            requestId,
+            state: {
+              rows: game.rows,
+              cols: game.cols,
+              board: game.board.slice(),
+              edges: game.edges,
+            },
+            color,
+            difficulty,
+          });
+        } catch (error) {
+          console.error("Could not send position to AI worker; using main-thread search:", error);
+          aiWorker.terminate();
+          aiWorker = null;
+          runLocalSearch(requestId, game, color, difficulty);
+        }
+      } else {
+        // file:// pages cannot start workers in some browsers; use a local server for a responsive UI.
         runLocalSearch(requestId, game, color, difficulty);
       }
+    };
+
+    const remainingDelay = selfPlay && lastAutonomousMoveAt !== null
+      ? Math.max(0, 2000 - (performance.now() - lastAutonomousMoveAt))
+      : 0;
+    if (remainingDelay > 0) {
+      thinkingLabel.textContent = `${computerName} moves in ${Math.ceil(remainingDelay / 1000)} s…`;
+      updateStatus(`${computerName} is waiting`, color);
+      pendingComputerMoveTimeout = window.setTimeout(startSearch, remainingDelay);
     } else {
-      // file:// pages cannot start workers in some browsers; use a local server for a responsive UI.
-      runLocalSearch(requestId, game, color, difficulty);
+      startSearch();
     }
   }
 
