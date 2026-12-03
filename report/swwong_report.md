@@ -6,7 +6,7 @@
 
 ## 1. Project and strategy overview
 
-The project is an interactive version of five-in-a-row on a 17-by-13 board. Black moves first, and a player wins by making an unbroken line of **exactly** five stones; a longer line is not a win. Horizontal and vertical connections are randomly generated, while diagonal connections are always present. The Pygame interface reports a draw if the board fills without a winning line. However, V13's internal search treats a full board as a White win; this difference is discussed in Section 4. A winning line also depends on the board's connected edges, making the game different from ordinary Gomoku.
+The project is an interactive version of five-in-a-row on a 17-by-13 board. Black moves first, and a player wins by making an unbroken line of **exactly** five stones; a longer line is not a win. Horizontal and vertical connections are randomly generated, while diagonal connections are always present. If the board fills, although the Pygame interface would report a draw, the best move internal search treats a full board as a White win according to the assignment brief. A winning line also depends on the board's connected edges, making the game different from ordinary Gomoku.
 
 The V13 computer strategy is implemented in `best_move(state, color)`. It first checks immediate wins, blocks, forks, and bounded forcing sequences; when those checks do not determine the move, it runs a time-limited MCTS-Solver search over a narrowed set of candidate moves. V13 uses deterministic heuristic evaluation and resolves forced replies rather than playing fully random simulations to the end of a game. The tactical layer and the search therefore work together: tactics handle urgent lines directly, while MCTS compares the remaining plausible continuations.
 
@@ -102,7 +102,7 @@ These are per-tier limits within an overall 3.5-second per-move safety cap. The 
 
 V13 combines MCTS's ability to compare continuations with tactical checks and solver-style propagation of proven results. Its cached window evaluation, bitmask dependencies, and incremental neighborhood lists support more search within a short move budget. Exact connected-window checks preserve the assignment's unusual connectivity and exact-five rules. The deterministic leaf evaluator avoids the cost and noise of random playouts, while tiered budgets allocate more computation to crisis positions.
 
-The strategy still has limits. Candidate pruning can exclude a useful move, and VCF/VCT are bounded by their deadlines and search widths. A quiet leaf's heuristic value is an estimate, not a proof of the eventual result; even MCTS-Solver only proves results within the tree it explores. The 3.5-second cap also restricts how many continuations can be considered. There is also a rules-model mismatch: the interface calls a full board with no five a draw, while `best_move` scores it as a White win, potentially biasing its choices in such positions. These trade-offs mean the strategy can miss a critical line despite its tactical layer and caches.
+The strategy still has limits. Candidate pruning can exclude a useful move, and VCF/VCT are bounded by their deadlines and search widths. A quiet leaf's heuristic value is an estimate, not a proof of the eventual result; even MCTS-Solver only proves results within the tree it explores. The 3.5-second cap also restricts how many continuations can be considered. These trade-offs mean the strategy can miss a critical line despite its tactical layer and caches.
 
 ## 5. My contribution to the group
 
