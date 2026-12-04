@@ -1,11 +1,10 @@
 # Monte Carlo Tree Search for Five-in-a-Row
 
-**MSDM5002 Fall 2026 — Final Project Report**  
-**Student:** WONG Sze Wa (ID: 21413822; Group: 10)  
+**MSDM5002 Fall 2026 — Final Project Report by WONG Sze Wa (ID: 21413822; Group: 10)**  
 
 ## 1. Project and strategy overview
 
-The project is an interactive version of five-in-a-row on a 17-by-13 board. Black moves first, and a player wins by making an unbroken line of **exactly** five stones; a longer line is not a win. On the board, horizontal and vertical connections are randomly generated, while diagonal connections are always present. If the board fills without a winning line, the Pygame interface reports a draw, while `best_move`'s internal search scores a full board as a White win. A winning line also depends on the board's connected edges, making the game different from ordinary Gomoku.
+The project is an interactive version of five-in-a-row on a 17-by-13 board. Black moves first, and a player wins by making an unbroken line of **exactly** five stones; a longer line is not a win. On the board, horizontal and vertical connections are randomly generated, while diagonal connections are always present. If the board fills without a winning line, it is considered a White win. A winning line also depends on the board's connected edges, making the game different from ordinary Gomoku.
 
 The computer strategy is implemented in `best_move(state, color)`. It checks immediate wins, blocks, forks, and bounded forcing sequences before running a time-limited **Monte Carlo tree search solver (MCTS-Solver)** over a narrowed set of candidates. During search, it resolves forced replies and uses deterministic heuristic evaluation rather than random simulations to the end of a game. Its cached scoring and threat-search routines reduce repeated computation within the move budget.
 
@@ -15,17 +14,7 @@ The computer strategy is implemented in `best_move(state, color)`. It checks imm
 
 A game tree represents possible play from the current position. Each node is a game state, and each edge is a legal move leading to another state. Even a modest board can have too many possible move sequences to examine exhaustively. Monte Carlo methods address this by sampling: rather than search every continuation, an algorithm explores selected lines and uses the outcomes of repeated trials to estimate which choices are promising.
 
-In game-playing MCTS, a trial is a **playout** (or rollout) from a selected position. The result updates statistics for the moves and positions that led to it. Over many trials, these estimates guide the search toward promising moves, while the search still gives some attention to less-explored alternatives.
-
-```text
-                         Current position
-                       /        |         \
-                  Move A      Move B      Move C
-                  /    \       /   \       /   \
-              replies  ...  replies ...  replies ...
-                 |              |             |
-             playouts        playouts      playouts
-```
+In game-playing MCTS, a trial is a **playout** (or **rollout**) from a selected position. The result updates statistics for the moves and positions that led to it. Over many trials, these estimates guide the search toward promising moves, while the search still gives some attention to less-explored alternatives.
 
 ### 2.2 The four MCTS steps
 
@@ -35,18 +24,6 @@ Each MCTS iteration follows four linked steps:
 2. **Expansion:** Add a child for a move that has not yet been explored from that node. Usually one new child is added in an iteration.
 3. **Simulation:** Continue from the new position with a playout policy until the game ends or a chosen limit is reached.
 4. **Backpropagation:** Carry the result back through the visited path, updating each node's visit count and outcome estimate.
-
-```text
-Root state
-   |
-   +-- Selection through existing tree
-            |
-            +-- Expand one new move
-                     |
-                     +-- Simulate a continuation
-                              |
-                              +-- Result updates path back to root
-```
 
 Selection must balance **exploitation** and **exploration**. Exploitation means choosing moves with a strong average result so far. Exploration means giving moves with fewer trials a chance, because their estimates are less certain. A common selection rule is the Upper Confidence Bound for Trees (UCT) [[1]](#ref-kocsis-szepesvari-2006):
 
