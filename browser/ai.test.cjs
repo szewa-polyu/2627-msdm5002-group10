@@ -49,6 +49,17 @@ test("AI blocks an opponent's immediate win", () => {
   assert.deepEqual(AI.bestMove(state, 1), [3, 4]);
 });
 
+test("cached evaluations reflect stones added between searches", () => {
+  const state = openState(9);
+  for (let col = 2; col < 5; col += 1) state.board[4 * state.cols + col] = 1;
+  AI.bestMove(state, -1, { hardLimitMs: 200 });
+
+  state.board[4 * state.cols + 5] = 1;
+  const [row, col] = AI.bestMove(state, -1, { hardLimitMs: 200 });
+  assert.equal(row, 4);
+  assert.ok(col === 1 || col === 6);
+});
+
 test("full board without a line is a White win", () => {
   const state = openState(3);
   state.board = state.board.map((_, i) => (Math.floor(i / 3) + i % 3) % 2 ? 1 : -1);

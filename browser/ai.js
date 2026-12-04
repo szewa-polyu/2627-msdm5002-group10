@@ -171,6 +171,7 @@
 
     const windows = Array.from({ length: size }, () => []);
     const allWindows = [];
+    const blackWindows = [];
     for (let axis = 0; axis < 4; axis += 1) {
       const forward = next[axis * 2];
       const reverse = next[axis * 2 + 1];
@@ -185,7 +186,9 @@
         if (cells.length !== 5) continue;
         const before = reverse[cells[0]];
         const after = forward[cells[4]];
-        allWindows.push([cells[0], before, ...cells, after]);
+        const window = [cells[0], before, ...cells, after];
+        allWindows.push(window);
+        if (axis < 2) blackWindows.push(window);
         for (let i = 0; i < 5; i += 1) {
           const others = cells.filter((_, j) => j !== i);
           windows[cells[i]].push([
@@ -221,8 +224,19 @@
       return [...seen].sort((a, b) => a - b);
     });
 
+    const scoreCells = windows.map((cellWindows) => {
+      const dependencies = new Set();
+      for (const [, before, a, b, c, d, after] of cellWindows) {
+        for (const cell of [before, a, b, c, d, after]) {
+          if (cell >= 0) dependencies.add(cell);
+        }
+      }
+      return [...dependencies].sort((a, b) => a - b);
+    });
+
     return {
-      rows, cols, size, next, windows, allWindows,
+      rows, cols, size, next, windows, allWindows, blackWindows, scoreCells,
+      evalCache: Array.from({ length: size }, () => new Map()),
       nb1: ring(1), nb2: ring(2), lineNb2,
     };
   }
@@ -314,7 +328,7 @@
     return score + (threes * 120 + twos * 18 + ones * 3) * weight;
   }
 
-  function evalBundle(board, geometry, e) {
+  function computeEvalBundle(board, geometry, e) {
     let bW4 = 0, bFours = 0, bLive3 = 0, bLive2 = 0;
     let bC3 = 0, bD3 = 0, bC2 = 0, bD2 = 0, bC1 = 0, bD1 = 0;
     let wW4 = 0, wFours = 0, wLive3 = 0, wLive2 = 0;
@@ -401,6 +415,19 @@
     ];
   }
 
+  function evalBundle(board, geometry, e) {
+    const cache = geometry.evalCache;
+    if (!cache) return computeEvalBundle(board, geometry, e);
+    const cellCache = cache[e];
+    const key = geometry.scoreCells[e].map((cell) => board[cell] + 1).join("");
+    const cached = cellCache.get(key);
+    if (cached) return cached;
+    if (cellCache.size >= 2048) cellCache.clear();
+    const bundle = computeEvalBundle(board, geometry, e);
+    cellCache.set(key, bundle);
+    return bundle;
+  }
+
   function candidatesNear(board, geometry, radius = 2) {
     const result = [];
     for (let e = 0; e < board.length; e += 1) {
@@ -414,7 +441,7 @@
     let total = 0;
     let maxStones = 0;
     const active = [];
-    for (const [, before, c0, c1, c2, c3, c4, after] of geometry.allWindows) {
+    for (const [, before, c0, c1, c2, c3, c4, after] of geometry.blackWindows) {
       const cells = [c0, c1, c2, c3, c4];
       if (cells.some((cell) => board[cell] === -1)) continue;
       if ((before >= 0 && board[before] === 1) ||
@@ -453,6 +480,35 @@
     return result;
   }
 
+  function liveThreeThreats(board, geometry, move, attacker) {
+    const candidates = new Set();
+    const opponent = -attacker;
+    for (const [, before, a, b, c, d, after] of geometry.windows[move]) {
+      const cells = [a, b, c, d];
+      if (cells.some((cell) => board[cell] === opponent)) continue;
+      if ((before >= 0 && board[before] === attacker) ||
+          (after >= 0 && board[after] === attacker)) continue;
+      if (cells.reduce((sum, cell) => sum + board[cell], 0) * attacker !== 2) continue;
+      for (const cell of cells) if (board[cell] === 0) candidates.add(cell);
+    }
+
+    let blocks = null;
+    for (const cell of candidates) {
+      board[cell] = attacker;
+      const result = lineResult(board, geometry, cell, attacker);
+      board[cell] = 0;
+      if (!result.won && result.points.size < 2) continue;
+      const required = new Set([cell]);
+      if (!result.won && result.points.size === 2) {
+        for (const point of result.points) required.add(point);
+      }
+      blocks = blocks === null
+        ? required
+        : new Set([...blocks].filter((point) => required.has(point)));
+    }
+    return { hasThreat: blocks !== null, blocks: blocks || new Set() };
+  }
+
   function findVcf(board, geometry, color, firstFours, deadline, maxDepth = 12) {
     for (const entry of firstFours) {
       if (entry.won || entry.points.size >= 2) {
@@ -461,6 +517,8 @@
     }
     if (!firstFours.length) return null;
 
+    const failed = new Map();
+    const placed = [];
     function search(depth, fours, forced) {
       if (performance.now() >= deadline) return null;
       for (const entry of fours) {
@@ -469,6 +527,9 @@
         }
       }
       if (depth <= 1 || !fours.length) return null;
+      const key = `${placed.slice().sort((a, b) => a[0] - b[0])
+        .map(([cell, side]) => `${cell}:${side}`).join(",")}|${forced}`;
+      if ((failed.get(key) || 0) >= depth) return null;
       const ordered = [...fours].sort((a, b) =>
         evalBundle(board, geometry, b.move)[color === 1 ? 0 : 1][0] -
         evalBundle(board, geometry, a.move)[color === 1 ? 0 : 1][0]);
@@ -477,6 +538,7 @@
         const block = entry.points.values().next().value;
         board[entry.move] = color;
         board[block] = -color;
+        placed.push([entry.move, color], [block, -color]);
         const counter = lineResult(board, geometry, block, -color);
         let continuation = null;
         if (!counter.won && counter.points.size <= 1) {
@@ -487,6 +549,7 @@
             : findThreatMoves(board, geometry, color, [forcedNext]);
           continuation = search(depth - 1, nextFours, forcedNext);
         }
+        placed.length -= 2;
         board[entry.move] = 0;
         board[block] = 0;
         if (continuation) {
@@ -495,6 +558,7 @@
           return { move: entry.move, line: continuation.line };
         }
       }
+      if (performance.now() < deadline) failed.set(key, depth);
       return null;
     }
 
@@ -599,11 +663,13 @@
     };
     const meSlot = me === 1 ? 0 : 1;
     const rootEvals = new Map(nearby.map((e) => [e, bundleAt(e)[meSlot]]));
-    let maxMyLive3 = 0, maxOppLive3 = 0, maxMyLive2 = 0, maxOppLive2 = 0;
+    let maxMyFours = 0, maxMyLive3 = 0, maxOppLive3 = 0;
+    let maxMyLive2 = 0, maxOppLive2 = 0;
     let opponentLive3Cells = 0;
     let own43 = false, opp43 = false, opp32 = false;
     const opponentKillers = [];
     for (const [e, ev] of rootEvals) {
+      maxMyFours = Math.max(maxMyFours, ev[1]);
       maxMyLive3 = Math.max(maxMyLive3, ev[3]);
       maxOppLive3 = Math.max(maxOppLive3, ev[4]);
       maxMyLive2 = Math.max(maxMyLive2, ev[5]);
@@ -642,6 +708,36 @@
         blackWindows.destroy.get(b) - blackWindows.destroy.get(a) ||
         bundleAt(b)[meSlot][0] - bundleAt(a)[meSlot][0])[0];
       return [Math.floor(pick / cols), pick % cols];
+    }
+
+    if (!oppForks.length && !oppVcf && (own43 || maxMyLive3 >= 2)) {
+      const killers = [...rootEvals]
+        .filter(([, ev]) => (ev[1] >= 1 && ev[3] >= 1) || ev[3] >= 2)
+        .sort((a, b) =>
+          Number(b[1][1] >= 1 && b[1][3] >= 1) -
+            Number(a[1][1] >= 1 && a[1][3] >= 1) ||
+          b[1][0] - a[1][0]);
+      for (const [move, ev] of killers) {
+        board[move] = me;
+        let proven = false;
+        if (ev[1] >= 1 && ev[3] >= 1) {
+          const ownResult = lineResult(board, geometry, move, me);
+          if (ownResult.points.size === 1) {
+            const block = ownResult.points.values().next().value;
+            board[block] = -me;
+            const defence = lineResult(board, geometry, block, -me);
+            proven = !defence.won && !defence.points.size &&
+              findThreatMoves(board, geometry, me, candidatesNear(board, geometry)).length > 0;
+            board[block] = 0;
+          }
+        } else if (ev[3] >= 2) {
+          const live3 = liveThreeThreats(board, geometry, move, me);
+          proven = live3.hasThreat && live3.blocks.size === 0 &&
+            findThreatMoves(board, geometry, -me, candidatesNear(board, geometry)).length === 0;
+        }
+        board[move] = 0;
+        if (proven) return [Math.floor(move / cols), move % cols];
+      }
     }
 
     let rootCandidates = nearby;
@@ -741,15 +837,20 @@
         bestRootScore = score;
       } else if (score > secondRootScore) secondRootScore = score;
     }
-
     // Narrow VCT checks are most useful for Black, which must force a win.
     if (me === 1 && !oppForks.length && !oppVcf &&
-        stones >= 6 && (maxMyLive3 >= 1 || maxMyLive2 >= 2)) {
+        stones >= 6 && (maxMyLive3 >= 1 || (stones <= 50 && maxMyFours >= 1))) {
       const vctMove = findVct(board, geometry, me,
         Math.min(hardEnd, start + preset.vctBudgetMs));
       if (vctMove !== null) {
         return [Math.floor(vctMove / cols), vctMove % cols];
       }
+    }
+
+    if (rootCandidates.length === 1 || bestRootScore === 0) {
+      const pick = rootCandidates.slice().sort((a, b) =>
+        bundleAt(b)[meSlot][0] - bundleAt(a)[meSlot][0] || a - b)[0];
+      return [Math.floor(pick / cols), pick % cols];
     }
 
     let cutoffBlack = 0.40;
@@ -762,10 +863,13 @@
     let tierName;
     if (crisis) {
       tierName = "crisis";
-    } else if (maxMyLive3 || maxMyLive2 >= 2 || opp32 || maxOppLive2 >= 2 ||
-        (me === -1 && opponentLive3Cells >= 4)) {
+    } else if (me === 1
+      ? (stones >= 6 && (maxMyLive3 >= 1 ||
+        (stones <= 38 && maxMyLive2 >= 2) || opp32 || maxOppLive2 >= 2))
+      : (stones >= 6 && (maxOppLive2 >= 2 || opp32 || opponentLive3Cells >= 4))) {
       tierName = "tactical";
-    } else if (bestRootScore >= 1.8 * Math.max(secondRootScore, 1)) {
+    } else if (maxOppLive3 === 0 && maxOppLive2 < 2 &&
+        bestRootScore >= 1.8 * Math.max(secondRootScore, 1)) {
       tierName = "clear";
     } else {
       tierName = "other";
@@ -787,9 +891,41 @@
     const initVisits = maxIters <= 80 ? 1 : 2;
     const root = makeNode(null, rootMoves, 0.5, initVisits);
     let iterations = 0;
+    const mctsStart = performance.now();
 
     while (root.result == null && iterations < maxIters &&
            performance.now() < moveEnd) {
+      if ((iterations & 15) === 0 && iterations > 0) {
+        const now = performance.now();
+        if (now >= moveEnd) break;
+        const liveRoot = root.children.filter((child) => child.result !== -me);
+        if (liveRoot.length === 1 && !root.untried.length) break;
+        if (liveRoot.length >= 2 &&
+            (root.children.length >= rootWidth || !root.untried.length)) {
+          let bestVisit = 0, secondVisit = 0;
+          let bestValue = 0, secondValue = 0;
+          for (const child of liveRoot) {
+            const visits = child.visits;
+            const value = child.value / visits;
+            if (visits > bestVisit || (visits === bestVisit && value > bestValue)) {
+              secondVisit = bestVisit;
+              secondValue = bestValue;
+              bestVisit = visits;
+              bestValue = value;
+            } else if (visits > secondVisit ||
+                (visits === secondVisit && value > secondValue)) {
+              secondVisit = visits;
+              secondValue = value;
+            }
+          }
+          const rate = iterations / Math.max(now - mctsStart, 1e-6);
+          const remaining = Math.min(maxIters - iterations,
+            Math.floor(rate * Math.max(0, moveEnd - now)));
+          if (iterations >= 32 && bestVisit - secondVisit > remaining) break;
+          if (iterations >= 64 && bestVisit - secondVisit > 0.7 * remaining &&
+              bestValue >= secondValue - 0.02) break;
+        }
+      }
       iterations += 1;
       const position = {
         board: board.slice(),
@@ -931,69 +1067,195 @@
   }
 
   function findVct(board, geometry, attacker, deadline) {
-    // A compact bounded threat-space search for forcing fours and live threes.
+    const placed = [];
+    const failed = new Map();
+    const attackerStones = [];
+    const defenderStones = [];
+    for (let cell = 0; cell < board.length; cell += 1) {
+      if (board[cell] === attacker) attackerStones.push(cell);
+      else if (board[cell] === -attacker) defenderStones.push(cell);
+    }
+
+    function place(cell, color) {
+      board[cell] = color;
+      (color === attacker ? attackerStones : defenderStones).push(cell);
+      placed.push([cell, color]);
+    }
+
+    function unplace(cell, color) {
+      board[cell] = 0;
+      (color === attacker ? attackerStones : defenderStones).pop();
+      placed.pop();
+    }
+
+    function threatRing(stones) {
+      const cells = new Set();
+      for (const stone of stones) {
+        for (const cell of geometry.lineNb2[stone]) {
+          if (board[cell] === 0) cells.add(cell);
+        }
+      }
+      return [...cells].sort((a, b) => a - b);
+    }
+
+    function fourMoves(color, stones) {
+      return findThreatMoves(board, geometry, color, threatRing(stones));
+    }
+
+    function forcingMoves(forced, width) {
+      if (forced != null) {
+        const result = lineResult(board, geometry, forced, attacker);
+        return [{ move: forced, ...result, score: 0 }];
+      }
+      const candidates = [];
+      for (const move of threatRing(attackerStones)) {
+        const result = lineResult(board, geometry, move, attacker);
+        if (result.won || result.points.size >= 2) {
+          return [{ move, ...result, score: 0 }];
+        }
+        const bundle = evalBundle(board, geometry, move)[attacker === 1 ? 0 : 1];
+        if (result.points.size || bundle[3] >= 1) {
+          candidates.push({
+            move,
+            ...result,
+            score: bundle[0],
+            sortKey: [
+              Number(result.points.size > 0 && bundle[3] >= 1),
+              Number(bundle[3] >= 2),
+              bundle[3] + Number(result.points.size > 0),
+              bundle[5],
+              bundle[0],
+            ],
+          });
+        }
+      }
+      candidates.sort((a, b) => {
+        for (let i = 0; i < a.sortKey.length; i += 1) {
+          if (a.sortKey[i] !== b.sortKey[i]) return b.sortKey[i] - a.sortKey[i];
+        }
+        return b.move - a.move;
+      });
+      return candidates.slice(0, width);
+    }
+
     function search(depth, forced) {
       if (performance.now() >= deadline) return null;
-      const pool = forced == null
-        ? candidatesNear(board, geometry)
-        : [forced];
-      const candidates = [];
-      for (const e of pool) {
-        if (board[e] !== 0) continue;
-        const result = lineResult(board, geometry, e, attacker);
-        if (result.won || result.points.size >= 2) return e;
-        if (result.points.size) candidates.push({ move: e, points: result.points });
-        else {
-          const ev = evalBundle(board, geometry, e)[attacker === 1 ? 0 : 1];
-          if (ev[3] > 0) candidates.push({ move: e, live3: true, score: ev[0] });
-        }
+      const key = `${placed.slice().sort((a, b) => a[0] - b[0])
+        .map(([cell, color]) => `${cell}:${color}`).join(",")}|${forced}`;
+      if ((failed.get(key) || 0) >= depth) return null;
+      const candidates = forcingMoves(forced, placed.length === 0 ? 6 : 4);
+      if (!candidates.length) {
+        failed.set(key, depth);
+        return null;
       }
-      candidates.sort((a, b) => Number(Boolean(b.points)) - Number(Boolean(a.points)) ||
-        (b.score || 0) - (a.score || 0));
-      for (const candidate of candidates.slice(0, 5)) {
-        if (candidate.points) {
+      if (candidates.some((candidate) =>
+        candidate.won || candidate.points.size >= 2)) {
+        return candidates.find((candidate) =>
+          candidate.won || candidate.points.size >= 2).move;
+      }
+
+      let timedOut = false;
+      for (const candidate of candidates) {
+        if (performance.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
+        if (candidate.points.size) {
           if (depth <= 1) continue;
           const block = candidate.points.values().next().value;
-          board[candidate.move] = attacker;
-          board[block] = -attacker;
+          place(candidate.move, attacker);
+          place(block, -attacker);
           const response = lineResult(board, geometry, block, -attacker);
           const result = !response.won && response.points.size <= 1
-            ? search(depth - 1, response.points.size ? response.points.values().next().value : null)
+            ? search(depth - 1,
+              response.points.size ? response.points.values().next().value : null)
             : null;
-          board[candidate.move] = 0;
-          board[block] = 0;
+          unplace(block, -attacker);
+          unplace(candidate.move, attacker);
           if (result != null) return candidate.move;
+          if (performance.now() >= deadline) {
+            timedOut = true;
+            break;
+          }
           continue;
         }
-        if (!candidate.live3 || depth <= 1) continue;
-        board[candidate.move] = attacker;
-        const defensiveFours = findThreatMoves(board, geometry, -attacker,
-          candidatesNear(board, geometry));
-        if (defensiveFours.some((f) => f.won || f.points.size >= 2)) {
-          board[candidate.move] = 0;
+        if (depth <= 1) continue;
+
+        place(candidate.move, attacker);
+        const threat = liveThreeThreats(board, geometry, candidate.move, attacker);
+        let blocks = threat.blocks;
+        let hasThreat = threat.hasThreat;
+        if (forced != null) {
+          let survivingFourBlocks = null;
+          for (const four of fourMoves(attacker, attackerStones)) {
+            if (!four.won && four.points.size < 2) continue;
+            const required = new Set([four.move]);
+            if (!four.won && four.points.size === 2) {
+              for (const point of four.points) required.add(point);
+            }
+            survivingFourBlocks = survivingFourBlocks === null
+              ? required
+              : new Set([...survivingFourBlocks]
+                .filter((point) => required.has(point)));
+          }
+          if (survivingFourBlocks !== null) {
+            blocks = hasThreat
+              ? new Set([...blocks].filter((point) => survivingFourBlocks.has(point)))
+              : survivingFourBlocks;
+            hasThreat = true;
+          }
+        }
+        if (!hasThreat) {
+          unplace(candidate.move, attacker);
           continue;
         }
-        const replies = new Set();
-        const local = candidatesNear(board, geometry);
-        for (const f of findThreatMoves(board, geometry, attacker, local)) {
-          if (f.won || f.points.size >= 2) replies.add(f.move);
-          for (const p of f.points) replies.add(p);
+
+        const defenderFours = fourMoves(-attacker, defenderStones);
+        if (defenderFours.some((four) => four.won || four.points.size >= 2)) {
+          unplace(candidate.move, attacker);
+          continue;
         }
-        for (const f of defensiveFours) replies.add(f.move);
-        let allLose = replies.size > 0 && replies.size <= 6;
-        for (const reply of replies) {
-          if (performance.now() >= deadline) { allLose = false; break; }
-          board[reply] = -attacker;
-          const ownCounter = lineResult(board, geometry, reply, -attacker);
-          const result = !ownCounter.won && ownCounter.points.size < 2
-            ? search(depth - 1, ownCounter.points.size ? ownCounter.points.values().next().value : null)
-            : null;
-          board[reply] = 0;
-          if (result == null) { allLose = false; break; }
+        const replies = new Set(blocks);
+        for (const four of defenderFours) replies.add(four.move);
+        if (!replies.size) {
+          unplace(candidate.move, attacker);
+          return candidate.move;
         }
-        board[candidate.move] = 0;
-        if (allLose) return candidate.move;
+        if (replies.size > 6) {
+          unplace(candidate.move, attacker);
+          continue;
+        }
+
+        const orderedReplies = [...replies].sort((a, b) =>
+          Number(!blocks.has(a)) - Number(!blocks.has(b)) ||
+          evalBundle(board, geometry, b)[-attacker === 1 ? 0 : 1][0] -
+            evalBundle(board, geometry, a)[-attacker === 1 ? 0 : 1][0]);
+        let allRepliesLose = true;
+        for (const reply of orderedReplies) {
+          if (performance.now() >= deadline) {
+            timedOut = true;
+            allRepliesLose = false;
+            break;
+          }
+          place(reply, -attacker);
+          const response = lineResult(board, geometry, reply, -attacker);
+          let result = null;
+          if (!response.won && response.points.size < 2) {
+            result = search(depth - 1,
+              response.points.size ? response.points.values().next().value : null);
+          }
+          unplace(reply, -attacker);
+          if (result == null) {
+            if (performance.now() >= deadline) timedOut = true;
+            allRepliesLose = false;
+            break;
+          }
+        }
+        unplace(candidate.move, attacker);
+        if (allRepliesLose) return candidate.move;
+        if (timedOut) break;
       }
+      if (!timedOut) failed.set(key, depth);
       return null;
     }
     for (const depth of [2, 3, 4]) {
