@@ -1,6 +1,6 @@
 # Monte Carlo Tree Search for Five-in-a-Row
 
-**MSDM5002 Fall 2026 — Final Project Report by WONG Sze Wa (ID: 21413822; Group: 10)**  
+**MSDM5002 Fall 2026 — Final Project Report by WONG Sze Wa (Group: 10)**  
 
 ## 1. Project and strategy overview
 
