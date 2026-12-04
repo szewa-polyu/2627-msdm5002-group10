@@ -192,11 +192,9 @@ The position tier comes from the tactical scan described in [Section 3.2](#32-po
 
 Per-tier limits listed in [Table 1](#tab-search-settings) are scoped within an overall 3.5-second per-move safety cap. The loop checks time every 16 iterations, stops at the applicable iteration cap or time budget, and can stop early when one root move is the only proven-live choice or its visit lead is unlikely to be overtaken. The search therefore spends its bounded time on positions where additional exploration can still affect the decision. The final choice prefers a root child not proven lost and then the most-visited child; if all tried moves are proven losses, it prefers an untried candidate or the toughest explored loss.
 
-## 4. Discussion
+## 4. Advantages of our MCTS implementation
 
 Our implementation described in [Section 3](#3-how-our-strategy-implements-mcts) combines MCTS's ability to compare continuations with tactical checks and solver-style propagation of proven results. Its local bitmask evaluation cache persists alongside the edge-keyed geometry and is shared across tactical searches, defence checks, MCTS move ordering, and leaf evaluation. Stone-indexed threat rings in VCT (see [Section 3.2](#32-position-representation-evaluation-and-pre-search-tactics)) avoid scanning every board cell at each search node, while inlined per-side scoring reduces overhead in the frequently executed window scan. Exact connected-window checks preserve the project's unusual connectivity and exact-five rules. The deterministic leaf evaluator avoids the cost and noise of random playouts, while tiered budgets allocate more computation to crisis positions. Together, these mechanisms reduce redundant work within a fixed move budget.
-
-The strategy still has limits. Candidate pruning can exclude a useful move, and VCF/VCT (see [Section 3.2](#32-position-representation-evaluation-and-pre-search-tactics)) are bounded by their deadlines and search widths. A quiet leaf's heuristic value is an estimate, not a proof of the eventual result. Moreover, MCTS-Solver only proves results within the tree it explores. The 3.5-second cap also restricts how many continuations can be considered, although our implementation's caching and scoring optimizations reduce repeated work within that limit in all of the trials we performed. These trade-offs mean the strategy can miss a critical line despite its tactical layer and caches.
 
 ## 5. My contribution to the group
 
