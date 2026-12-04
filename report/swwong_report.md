@@ -158,12 +158,12 @@ Generate and score nearby empty cells
    |
    v
 At this node: can an untried candidate be expanded now?
-   +-- yes --> [EXPANSION]
+   +-- yes --> [Expansion]
    |            Take the next ranked untried move
    |            Create/link its child node, apply the move,
    |            and check the immediate result
    |
-   +-- no  --> [SELECTION BY UCT]
+   +-- no  --> [Selection by UCT]
                 Choose an existing child using its UCT score;
                 descend to that child and repeat the process
 ```
