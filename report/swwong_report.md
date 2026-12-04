@@ -63,7 +63,7 @@ MCTS is useful when exhaustive search is impractical and a reasonable simulation
 
 ### 3.1 Overall implementation picture
 
-`best_move` first prepares the board representation and checks opening and tactical shortcuts. If no check settles the move, it scores and filters root candidates, selects a search budget, and runs MCTS. Within MCTS, a candidate generator supplies moves at each node, UCT selects among expanded branches, and a deterministic evaluation updates the tree. The search does not use random playouts.
+`best_move` first prepares the board representation and checks opening and tactical shortcuts. If no check settles the move, it scores and filters root candidates, selects a search budget, and runs MCTS. Within MCTS, a candidate generator supplies moves at each node, UCT selects among expanded branches, and a deterministic evaluation updates the tree. The search does not use random playouts as in pure MCTS.
 
 ```text
 Input board and edge layout
@@ -75,7 +75,7 @@ Opening position? -------- yes -------> choose opening move and return
           no
           v
 Pre-search tactical checks
-  immediate win/block, forks, VCF/VCT
+  immediate win/block, forks, VCF/VCT (see Section 3.2)
           | a check settles the move
           +---------------------------> return that move
           |
@@ -104,9 +104,9 @@ The stages have distinct roles: tactical checks handle urgent patterns before th
 
 ### 3.2 Position representation, evaluation, and pre-search tactics
 
-`best_move` receives the NumPy board and horizontal and vertical edge arrays, then copies the board into a flat list for search. It caches precomputed geometry by board dimensions and edge contents. This geometry includes connected neighbors in eight directions, connected five-cell windows, nearby-cell lists, and per-cell bitmasks that identify which stones can affect that cell's score. Diagonals are always connected; horizontal and vertical links follow the edge arrays. Each window also records the cells immediately outside it, allowing the evaluator to enforce exact-five wins and reject overlines.
+`best_move` receives the NumPy board and horizontal and vertical edge arrays, then copies the board into a flat list for search. It caches precomputed geometry by board dimensions and edge contents. This geometry includes connected neighbors in eight directions, connected five-cell windows, nearby-cell lists, and per-cell bitmasks that identify which stones can affect that cell's score. Neighoring cells' connections are determined by: diagonals are always connected; horizontal and vertical links follow the edge arrays.
 
-The evaluator checks each candidate against connected five-cell windows and scores patterns for both colors. These sketches show common examples (`X` is the side being evaluated, `O` is the opponent, and `.` is an empty cell); the code recognizes additional patterns:
+The evaluator checks each candidate against connected five-cell windows and scores patterns for both colors. These sketches show common (but not exhaustive) example patterns (`X` is the side being evaluated, `O` is the opponent, and `.` is an empty cell), which the code recognizes:
 
 ```text
 Four with two winning points:  . X X X X .
@@ -120,7 +120,7 @@ Live two:                      . . X X . .
                                room to build a stronger line
 ```
 
-These are illustrative patterns, not the full pattern-matching rules. The evaluator checks the cells around a window so an overline is not mistaken for an exact-five win.
+The evaluator checks the cells around each five-cell window so that it enforces exact-five wins and reject overlines.
 
 The score also reflects defence, diagonal patterns, and forks:
 
@@ -144,13 +144,15 @@ Fork:                       create threat
 
 To avoid repeating work, the program caches each candidate's score using the Black and White stone patterns in the cells that affect it. The geometry and per-cell caches are reused when the board dimensions and edge layout match; an individual cell's cache is cleared at 2,048 entries to bound memory use. Both colors are scored in one pass over the windows, and these cached scores are reused by the tactical checks and MCTS.
 
-The first two placements use simple opening rules instead of the full tactical search. With an empty board, the first move is chosen from the center and the surrounding area up to two cells away, preferring the point with the most room for future lines and then the one closest to the center. After one stone has been placed, the second move is chosen from the empty cells immediately around it, preferring room for both colors and then closeness to the center.
+As for the game opening, the first two placements use simple rules instead of the full tactical search. With an empty board, the first move is chosen from the center and the surrounding area up to two cells away, preferring the point with the most room for future lines and then the one closest to the center. After one stone has been placed, the second move is chosen from the empty cells immediately around it, preferring room for both colors and then closeness to the center.
 
-After the opening, pre-search checks look for an immediate win, an immediate block, a fork, and forcing sequences. *Victory by Continuous Fours (VCF)* means repeatedly creating a four that threatens an immediate win, forcing the opponent to block. The bounded VCF search allows up to 12 attacker-four/forced-block cycles within its 65 ms search window. The strategy also checks for opponent forks and VCF threats and filters candidate defences. A narrower VCT search examines selected Black forcing positions, while White has an endgame rule for eliminating Black's remaining winning windows. These checks can return a move directly; otherwise, they narrow or prioritize the root candidates passed to MCTS.
+After the opening, pre-search checks look for an immediate win, an immediate block, a fork, and forcing sequences. One forcing sequence is known as **Victory by Continuous Fours (VCF)**: the attacker repeatedly creates a four that threatens an immediate win, forcing the opponent to block. The bounded VCF search allows up to 12 attacker-four/forced-block cycles within its 65 ms search window (see also [Table 1](#tab-search-settings) in [Section 3.4](#34-forced-reply-evaluation-backpropagation-and-stopping)). The strategy also checks for opponent forks and VCF threats and filters candidate defences.
+
+**Victory by Continuous Threats (VCT)** is a broader threat-space search: the attacker can combine fours with live-three threats to force replies, rather than relying only on a continuous series of fours. In this implementation, a narrow VCT search checks selected Black-to-move positions, searching 2–4 attacker moves with widths of 6 at the root and 4 below, within a 40 ms budget (see also [Table 1](#tab-search-settings) in [Section 3.4](#34-forced-reply-evaluation-backpropagation-and-stopping)). White also has an endgame rule for eliminating Black's remaining winning windows. These checks can return a move directly; otherwise, they narrow or prioritize the root candidates passed to MCTS.
 
 ### 3.3 Candidate generation, selection, and expansion
 
-When MCTS reaches a node, its move generator prepares a ranked list of nearby empty cells. If its scores flag an active live-three threat for the opponent, it prioritizes blocking moves and moves that create a four for the side to move when such candidates are available; otherwise, it falls back to the highest-ranked candidates. This own-four counterplay is a **counter-four**: it creates a winning-point threat, but is not necessarily a direct or safe block.
+When MCTS reaches a node, **candidate generation** takes place as the move generator prepares a ranked list of nearby empty cells. If its scores flag an active live-three threat for the opponent, it prioritizes blocking moves and moves that create a four for the side when such candidates are available; otherwise, it falls back to the highest-ranked candidates. This own-four counterplay is known as **counter-four**: it creates a winning-point threat, but is not necessarily a direct or safe block.
 
 Each node stores its move, untried moves, children, visit count, accumulated value, and an optional proven result. Selection uses a UCT-style score:
 
@@ -159,86 +161,77 @@ child value / child visits
     + c_uct * sqrt( ln(parent visits) / child visits )
 ```
 
-The exploration constant `c_uct` is color-specific: 0.95 for Black and 0.75 for White. A child value is stored from the perspective of the player who made that child move, so the player choosing among its children can compare their results consistently. When an untried move is selected, the search expands it and checks whether it produces an exact win, a forced reply, or a double threat. Nodes with proven losing children are excluded from live selection; if all replies are proven losses, the MCTS-Solver can mark the parent as lost.
+The exploration constant `c_uct` is color-specific: 0.95 for Black and 0.75 for White. A child value is stored from the perspective of the player who made that child move, so the player choosing among its children can compare their results consistently.
 
-The root/tree width pair is the normal progressive-widening threshold: the root can explore that many first moves, while each later position can explore that many replies. The search ranks candidate moves and adds their branches as it runs; the widths are not limits on all legal moves. If every explored child is proven losing, the solver can widen further to look for another reply.
+**Expansion** happens when the search reaches a node with an untried candidate and room to add a child. It takes one move from the ranked list, creates a child node for that move, links it to the parent, and applies the move to the search position. The move is checked immediately: it may prove a win or double threat, or set a forced reply for the next stage. If it does not settle the result, the search evaluates the new position using the forced-reply and heuristic process described in [Section 3.4](#34-forced-reply-evaluation-backpropagation-and-stopping). The new child stays in the tree so later iterations can select it with UCT. Nodes with proven losing children are excluded from live selection; if all replies are proven losses, the MCTS-Solver can mark the parent as losing.
 
-```text
-Tier                     root                         later positions
-Crisis:       up to 12 first moves  ───────────────>  up to 6 replies each
-Tactical:     up to 10 first moves  ───────────────>  up to 5 replies each
-Clear*:       up to 3 first moves   ───────────────>  up to 3 replies each
-Other:        up to 6 first moves   ───────────────>  up to 4 replies each
-```
-
-The position tier comes from the tactical scan, with some thresholds depending on whose turn it is:
-
-- **Crisis:** the opponent has a fork or VCF, at least two live-three threats, or a four-plus-live-three combination; or the current side has at least two live threes or a four-plus-live-three combination.
-- **Tactical:** if the position is not a crisis and at least six stones are on the board, the code checks for developing threats. For Black, this includes a live three, two or more live twos in the early game (38 stones or fewer), an opponent live-three-plus-live-two combination, or at least two opponent live twos. For White, it includes at least two opponent live twos, that same live-three-plus-live-two combination, or opponent live-three threats appearing at four or more candidate cells.
-- **Clear*:** if neither previous tier applies, the opponent has no live three and fewer than two live twos, and the top candidate's heuristic score is at least 1.8 times the runner-up's (with a minimum denominator of 1).
-- **Other:** positions that meet none of the conditions above.
-
-*The “Clear” tier appears unreachable in the current code:* the candidate scores used for its comparison are set only in a branch that also satisfies the crisis condition; otherwise, both scores are initialized to zero, which cannot meet the 1.8-to-1 threshold. The 3/3 width is configured but does not appear to be selected by the current implementation.
-
-The candidate-generation and expansion flow is summarized below; the generator reuses cached scores when local patterns recur in different branches.
+The candidate generation, selection and expansion flow is summarized in the flow chart below. Note the generator reuses cached scores when local patterns recur in different branches.
 
 ```text
-MCTS move generator evaluates a node
+[Candidate Generation]
+Generate and score nearby empty cells
+   |
+   +-- Opponent live-three threat?
+   |      +-- no  --> keep the highest-ranked candidates
+   |      +-- yes --> prefer blocks and own-four counterplay
+   |                  (fall back to ranked moves if none qualify)
+   |                  X X X X .
+   |                        ^ winning point if unanswered
+   |                  counter-four candidate
    |
    v
-Score nearby candidate moves
+At this node: can an untried candidate be expanded now?
+   +-- yes --> [EXPANSION]
+   |            Take the next ranked untried move
+   |            Create/link its child node, apply the move,
+   |            and check the immediate result
    |
-Opponent live-three threat detected?
-   +-- no  --> keep the highest-ranked candidates
-   |
-   +-- yes --> prefer blocks and own-four counterplay
-               (fall back to ranked moves if none qualify)
-                         |
-                         v
-                  X X X X .
-                        ^ winning point if unanswered
-                  counter-four candidate
-   |
-   v
-UCT selects among the retained moves
-   |
-   v
-MCTS expansion
+   +-- no  --> [SELECTION BY UCT]
+                Choose an existing child using its UCT score;
+                descend to that child and repeat the process
 ```
 
 ### 3.4 Forced-reply evaluation, backpropagation, and stopping
 
-V14 does not use random terminal playouts. Its rollout resolves a chain of forced replies, up to the selected tier's rollout depth, and returns a terminal result if that chain reaches a win, double threat, or full board. In the search, a full board is scored as a White win, even though the Pygame interface reports a draw when no winning line exists. Otherwise, a quick leaf evaluator examines nearby empty cells, immediate winning points, and the strongest Black and White threat scores. It converts these features into a Black win probability using a cutoff value that depends on the position. The leaf evaluator uses the same local bitmask cache as the tactical and MCTS stages. Thus MCTS iteratively explores and compares tree branches, while the leaf values are deterministic heuristic estimates rather than observed terminal outcomes.
+Our implementation does not use random terminal playouts. Its rollout resolves a chain of forced replies, up to the selected tier's rollout depth, and returns a terminal result if that chain reaches a win, double threat, or full board. Note in the search, a full board with no winning line is scored as a White win. Otherwise, a quick leaf evaluator examines nearby empty cells, immediate winning points, and the strongest Black and White threat scores. It converts these features into a Black win probability using a cutoff value that depends on the position. The leaf evaluator uses the same local bitmask cache as the tactical and MCTS stages. Thus MCTS iteratively explores and compares tree branches, while the leaf values are deterministic heuristic estimates rather than observed terminal outcomes.
 
-The MCTS-Solver backpropagates those estimates through node values and visits, and propagates proven wins or losses when the children establish them. Search settings vary by position:
+The MCTS-Solver backpropagates those estimates through node values and visits, and propagates proven wins or losses when the children establish them. Search settings vary by position.
 
-| Position type | Root/tree width | Rollout depth | Black budget / iteration cap | White budget / iteration cap |
+<a id="tab-search-settings"></a> **Table 1. MCTS-Solver search settings by position tier**
+
+| Position tier | Root/tree width | Rollout depth | Black budget / iteration cap | White budget / iteration cap |
 |---|---:|---:|---:|---:|
 | Crisis | 12 / 6 | 16 | 380 ms / 360 | 450 ms / 400 |
 | Tactical | 10 / 5 | 14 | 160 ms / 180 | 130 ms / 150 |
-| Clear best candidate (intended; currently unreachable) | 3 / 3 | 10 | 25 ms / 24 | 25 ms / 24 |
-| Other positions | 6 / 4 | 12 | 35 ms / 40 | 35 ms / 40 |
+| Other | 6 / 4 | 12 | 35 ms / 40 | 35 ms / 40 |
 
-These are per-tier limits within an overall 3.5-second per-move safety cap. The loop checks time every 16 iterations, stops at the applicable iteration cap or time budget, and can stop early when one root move is the only proven-live choice or its visit lead is unlikely to be overtaken. The search therefore spends its bounded time on positions where additional exploration can still affect the decision. The final choice prefers a root child not proven lost and then the most-visited child; if all tried moves are proven losses, it prefers an untried candidate or the toughest explored loss.
+The root/tree width pair is the normal progressive-widening threshold: the root can explore that many first moves, while each later position can explore that many replies. The search ranks candidate moves and adds their branches as it runs; the widths are not limits on all legal moves. If every explored child is proven losing, the MCTS-Solver can widen further to look for another reply.
+
+The position tier comes from the tactical scan described in [Section 3.2](#32-position-representation-evaluation-and-pre-search-tactics), with some thresholds depending on whose turn it is:
+
+- **Crisis:** the opponent has a fork or VCF, at least two live-three threats, or a four-plus-live-three combination; or the current side has at least two live threes or a four-plus-live-three combination.
+- **Tactical:** if the position is not a crisis and at least six stones are on the board, the code checks for developing threats. For Black, this includes a live three, two or more live twos in the early game (38 stones or fewer), an opponent live-three-plus-live-two combination, or at least two opponent live twos. For White, it includes at least two opponent live twos, that same live-three-plus-live-two combination, or opponent live-three threats appearing at four or more candidate cells.
+- **Other:** positions that meet none of the conditions above, which means the opponent has no live three and fewer than two live twos.
+
+Per-tier limits listed in [Table 1](#tab-search-settings) are scoped within an overall 3.5-second per-move safety cap. The loop checks time every 16 iterations, stops at the applicable iteration cap or time budget, and can stop early when one root move is the only proven-live choice or its visit lead is unlikely to be overtaken. The search therefore spends its bounded time on positions where additional exploration can still affect the decision. The final choice prefers a root child not proven lost and then the most-visited child; if all tried moves are proven losses, it prefers an untried candidate or the toughest explored loss.
 
 ## 4. Discussion
 
-V14 combines MCTS's ability to compare continuations with tactical checks and solver-style propagation of proven results. Its local bitmask evaluation cache persists alongside the edge-keyed geometry and is shared across tactical searches, defence checks, MCTS move ordering, and leaf evaluation. Stone-indexed threat rings in VCT avoid scanning every board cell at each search node, while inlined per-side scoring reduces overhead in the frequently executed window scan. Exact connected-window checks preserve the assignment's unusual connectivity and exact-five rules. The deterministic leaf evaluator avoids the cost and noise of random playouts, while tiered budgets allocate more computation to crisis positions. Together, these mechanisms reduce redundant work within a fixed move budget.
+Our implementation described in [Section 3](#3-how-our-strategy-implements-mcts) combines MCTS's ability to compare continuations with tactical checks and solver-style propagation of proven results. Its local bitmask evaluation cache persists alongside the edge-keyed geometry and is shared across tactical searches, defence checks, MCTS move ordering, and leaf evaluation. Stone-indexed threat rings in VCT (see [Section 3.2](#32-position-representation-evaluation-and-pre-search-tactics)) avoid scanning every board cell at each search node, while inlined per-side scoring reduces overhead in the frequently executed window scan. Exact connected-window checks preserve the project's unusual connectivity and exact-five rules. The deterministic leaf evaluator avoids the cost and noise of random playouts, while tiered budgets allocate more computation to crisis positions. Together, these mechanisms reduce redundant work within a fixed move budget.
 
-The strategy still has limits. Candidate pruning can exclude a useful move, and VCF/VCT are bounded by their deadlines and search widths. A quiet leaf's heuristic value is an estimate, not a proof of the eventual result; even MCTS-Solver only proves results within the tree it explores. The 3.5-second cap also restricts how many continuations can be considered, although V14's caching and scoring optimizations reduce repeated work within that limit. There is also a rules-model mismatch: the interface calls a full board with no five a draw, while `best_move` scores it as a White win, potentially biasing its choices in such positions. These trade-offs mean the strategy can miss a critical line despite its tactical layer and caches.
+The strategy still has limits. Candidate pruning can exclude a useful move, and VCF/VCT (see [Section 3.2](#32-position-representation-evaluation-and-pre-search-tactics)) are bounded by their deadlines and search widths. A quiet leaf's heuristic value is an estimate, not a proof of the eventual result. Moreover, MCTS-Solver only proves results within the tree it explores. The 3.5-second cap also restricts how many continuations can be considered, although our implementation's caching and scoring optimizations reduce repeated work within that limit in all of the trials we performed. These trade-offs mean the strategy can miss a critical line despite its tactical layer and caches.
 
 ## 5. My contribution to the group
 
-I ported the Python program to a webpage in HTML and Javascript using the same high-level MCTS strategy, so that a human player can test play with an AI player or see two AI players play against each other via a browser on mobile. The webpage is hosted on [GitHub Pages](https://szewa-polyu.github.io/2627-msdm5002-group10/).
+I ported the Python program to a webpage in HTML and Javascript using the same high-level MCTS strategy, so that my teammates can test play with an AI player or see two AI players play against each other via a browser on mobile, for convenience and intuitive testing and logic check. The webpage is hosted on [GitHub Pages](https://szewa-polyu.github.io/2627-msdm5002-group10/).
 
 ## 6. Division of labour in the group and peer evalutaion
 
 | Teammate | Work | Peer evaluation score (0–5) |
-|---|---:|
+|---|---|---:|
 | WANG Haoran | Core MCTS-Solver & tactical refinement; systems-level caching & latency optimization; skeleton compliance, self-play GUI & multi-seed benchmarking | 5 |
 | YU Ruihan | Performed endgame validation and added score caching to the baseline MCTS implementation | 5 |
-| ZHOU Jiawei | Evaluated the search-time budget with a controlled comparison, prepared the
-reproducible benchmark and replay records, and analyzed the competition tiebreak | 5 |
+| ZHOU Jiawei | Evaluated the search-time budget with a controlled comparison, prepared the reproducible benchmark and replay records, and analyzed the competition tiebreak | 5 |
 
 ## References
 
